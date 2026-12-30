@@ -34,6 +34,7 @@ std::mutex consoleMutex;
 		// attributes
 		static inline int port; // COM port number
 		static inline std::string COM; // COM port id
+		static inline HANDLE handle; // handle to COM port
 
 
 		// methods
@@ -62,11 +63,18 @@ std::mutex consoleMutex;
 					std::cout << "Invalid input. Enter a valid COM port number between 1 and 256" << std::endl;
 					continue;
 				}
+
+				COM = "\\\\.\\COM" + std::to_string(port);
+
+				handle = CreateFileA(COM.c_str() , GENERIC_READ | GENERIC_WRITE , 0 , NULL , OPEN_EXISTING , NULL , NULL);
+				if (handle == INVALID_HANDLE_VALUE)
+				{
+					std::cout << "Invalid input. Enter a valid open COM port" << std::endl;
+					continue;
+				}
 				break;
 			}
-
-			Endpoint::port = port;
-			Endpoint::COM = "\\\\.\\COM" + std::to_string(port);
+			std::cout << std::endl;
 
 
 			return;
@@ -74,15 +82,15 @@ std::mutex consoleMutex;
 };
 
 
-class init
+struct Init
 {
 	public:
 		// attributes
-		HANDLE handle;
 		DCB dcb
 		{
 			.DCBlength = sizeof(DCB)
 		};
+
 		COMMTIMEOUTS timeouts
 		{
 			.ReadIntervalTimeout = 20 ,
@@ -94,33 +102,28 @@ class init
 
 
 		// constructor
-		init() // default
+		Init() // default
 		{
-			// init handle
-			handle = CreateFileA(Endpoint::COM.c_str() , GENERIC_READ | GENERIC_WRITE , 0 , NULL , OPEN_EXISTING , NULL , NULL);
-			if (handle == INVALID_HANDLE_VALUE)
-			{
-				errHandle(GetLastError() , "CreateFileA(Endpoint::COM.c_str() , GENERIC_READ | GENERIC_WRITE , 0 , NULL , OPEN_EXISTING , NULL , NULL)");
-			}
-
 			// init dcb
-			if (!GetCommState(handle , &dcb))
+			if (!GetCommState(Endpoint::handle , &dcb))
 			{
 				errHandle(GetLastError() , "GetCommState(handle , &dcb)");
 			}
+
 			dcb.BaudRate = CBR_115200;
 			dcb.fOutxCtsFlow = TRUE;
 			dcb.fRtsControl = RTS_CONTROL_HANDSHAKE;
 			dcb.ByteSize = 8;
 			dcb.Parity = NOPARITY;
 			dcb.StopBits = ONESTOPBIT;
-			if (!SetCommState(handle , &dcb))
+
+			if (!SetCommState(Endpoint::handle , &dcb))
 			{
 				errHandle(GetLastError() , "SetCommState(handle , &dcb)");
 			}
 
 			// init timeouts
-			if (!SetCommTimeouts(handle , &timeouts))
+			if (!SetCommTimeouts(Endpoint::handle , &timeouts))
 			{
 				errHandle(GetLastError() , "SetCommTimeouts(handle , &timeouts)");
 			}
@@ -128,16 +131,16 @@ class init
 
 
 		// rule of five
-		init(const init&) = delete; // delete copy constructor
-		init(init&&) = delete; // delete move constructor
-		init& operator=(const init&) = delete; // delete copy assignment operator
-		init& operator=(init&&) = delete; // delete move assignment operator
+		Init(const Init&) = delete; // delete copy constructor
+		Init(Init&&) = delete; // delete move constructor
+		Init& operator=(const Init&) = delete; // delete copy assignment operator
+		Init& operator=(Init&&) = delete; // delete move assignment operator
 
 
 		// destructor
-		~init() noexcept
+		~Init() noexcept
 		{
-			if (!CloseHandle(handle))
+			if (!CloseHandle(Endpoint::handle))
 			{
 				errHandle(GetLastError() , "CloseHandle(handle)");
 			}
@@ -252,16 +255,14 @@ class RxTx
 };
 
 
-
 int main()
 {
-	Endpoint::inputCOM();
-	init init; // createfilea() setcommstate()
+	Endpoint::inputCOM(); // createfilea()
+	Init init; // setcommstate()
 
 	RxTx rxtx;
-
-	std::thread rxThread(&RxTx::serialRxLoop , &rxtx , init.handle);
-	std::thread txThread(&RxTx::serialTxLoop , &rxtx , init.handle);
+	std::thread rxThread(&RxTx::serialRxLoop , &rxtx , Endpoint::handle);
+	std::thread txThread(&RxTx::serialTxLoop , &rxtx , Endpoint::handle);
 	rxThread.join();
 	txThread.join();
 
